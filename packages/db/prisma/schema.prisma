@@ -1,0 +1,544 @@
+// This is your Prisma schema file,
+// learn more about it in our docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum EmailProvider {
+  GMAIL
+  OUTLOOK
+}
+
+enum CalendarProvider {
+  GOOGLE
+  MICROSOFT
+}
+
+enum ApplicationStatus {
+  NEW
+  APPLIED
+  CONFIRMATION_RECEIVED
+  RECRUITER_CONTACTED
+  INTERVIEW_REQUESTED
+  WAITING_USER_APPROVAL
+  AVAILABILITY_SENT
+  INTERVIEW_SCHEDULED
+  RESCHEDULE_REQUESTED
+  ASSESSMENT_PENDING
+  REJECTED
+  OFFER_STAGE
+  CLOSED
+  UNKNOWN
+}
+
+enum WorkflowState {
+  RECEIVED
+  CLASSIFIED
+  EXTRACTED
+  AWAITING_CLARIFICATION
+  AWAITING_APPROVAL
+  DRAFTING_REPLY
+  READY_TO_SEND
+  SENT
+  CALENDAR_PENDING
+  CALENDAR_BOOKED
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum EmailClassification {
+  INTERVIEW_REQUEST
+  INTERVIEW_CONFIRMATION
+  RECRUITER_OUTREACH
+  ASSESSMENT_REQUEST
+  REJECTION
+  APPLICATION_CONFIRMATION
+  FOLLOW_UP_NEEDED
+  OFFER_RELATED
+  INFO_REQUEST
+  SPAM_OR_IRRELEVANT
+  UNKNOWN
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+enum ApprovalAction {
+  SEND_DRAFT
+  RESCHEDULE
+  ADD_CALENDAR
+  CUSTOM_REPLY
+  MARK_AS_IRRELEVANT
+  ESCALATE
+}
+
+enum NotificationChannel {
+  EMAIL
+  SLACK
+  TELEGRAM
+  DASHBOARD
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  READ
+}
+
+// ============================================================================
+// Email Accounts
+// ============================================================================
+
+model EmailAccount {
+  id                    String         @id @default(uuid())
+  provider              EmailProvider
+  email                 String         @unique
+  displayName           String?
+  clientId              String         // OAuth client ID
+  encryptedRefreshToken String         // Encrypted OAuth refresh token
+  encryptedAccessToken  String?        // Encrypted OAuth access token
+  tokenExpiresAt        DateTime?
+  lastSyncAt            DateTime?
+  webhookSubscriptionId String?        // For Gmail watch / Outlook subscription
+  webhookExpirationAt   DateTime?
+  isActive              Boolean        @default(true)
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  // Relations
+  messages              EmailMessage[]
+  calendarEvents        CalendarEvent[]
+
+  @@index([provider, isActive])
+}
+
+// ============================================================================
+// Candidates
+// ============================================================================
+
+model Candidate {
+  id              String   @id @default(uuid())
+  name            String
+  email           String?  // Primary candidate email
+  phone           String?
+  timezone        String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  applications    Application[]
+
+  @@index([email])
+}
+
+// ============================================================================
+// Companies
+// ============================================================================
+
+model Company {
+  id        String   @id @default(uuid())
+  name      String
+  domain    String?
+  industry  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  jobs      Job[]
+  applications Application[]
+
+  @@index([name])
+  @@index([domain])
+}
+
+// ============================================================================
+// Jobs / Roles
+// ============================================================================
+
+model Job {
+  id          String   @id @default(uuid())
+  companyId   String
+  title       String
+  department  String?
+  location    String?
+  employmentType String? // full-time, part-time, contract, intern
+  salaryMin   Int?
+  salaryMax   Int?
+  salaryCurrency String?
+  url         String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  company     Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  applications Application[]
+
+  @@index([companyId])
+  @@index([title])
+}
+
+// ============================================================================
+// Applications (Candidate + Company + Role)
+// ============================================================================
+
+model Application {
+  id           String            @id @default(uuid())
+  candidateId  String
+  companyId    String
+  jobId        String?
+  status       ApplicationStatus @default(NEW)
+  stageHistory Json              @default("[]") // Array of {stage, timestamp, note}
+  lastRecruiterInteractionAt DateTime?
+  interviewHistory Json          @default("[]") // Array of {round, type, date, status}
+  appliedAt    DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  candidate    Candidate  @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  job          Job?       @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  threads      EmailThread[]
+  approvals    Approval[]
+  draftReplies DraftReply[]
+
+  @@index([candidateId])
+  @@index([companyId])
+  @@index([status])
+}
+
+// ============================================================================
+// Email Threads
+// ============================================================================
+
+model EmailThread {
+  id              String   @id @default(uuid())
+  applicationId   String?
+  providerThreadId String? // Gmail threadId or Outlook conversationId
+  provider        EmailProvider
+  subject         String?
+  snippet         String?
+  lastMessageAt   DateTime?
+  messageCount    Int       @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  messages      EmailMessage[]
+
+  @@unique([provider, providerThreadId])
+  @@index([applicationId])
+  @@index([lastMessageAt])
+}
+
+// ============================================================================
+// Email Messages
+// ============================================================================
+
+model EmailMessage {
+  id                String           @id @default(uuid())
+  threadId          String
+  accountId         String
+  providerMessageId String           // Gmail message ID or Outlook item ID
+  fromName          String?
+  fromEmail         String
+  toEmails          String[]
+  ccEmails          String[]
+  subject           String?
+  bodyHtml          String?
+  bodyText          String?
+  bodySnippet       String?
+  date              DateTime
+  labels            String[]         // Gmail labels or Outlook categories
+  isRead            Boolean         @default(false)
+  isInbound         Boolean         // True = inbound to candidate, False = outbound
+  providerThreadId  String?         // Gmail threadId or Outlook conversationId
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  // Relations
+  thread    EmailThread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  account   EmailAccount   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  extraction Extraction?
+  draftReplies DraftReply[]
+
+  @@unique([accountId, providerMessageId])
+  @@index([threadId])
+  @@index([date])
+  @@index([isRead, isInbound])
+}
+
+// ============================================================================
+// Workflow Runs
+// ============================================================================
+
+model WorkflowRun {
+  id              String        @id @default(uuid())
+  applicationId    String?
+  threadId        String?
+  workflowType    String        // e.g., "interview_request", "rejection", "assessment"
+  state           WorkflowState @default(RECEIVED)
+  inputPayload    Json          @default("{}")
+  outputPayload   Json          @default("{}")
+  errorMessage    String?
+  retryCount      Int           @default(0)
+  maxRetries      Int           @default(3)
+  idempotencyKey  String        @unique
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  // Relations
+  application     Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  steps           WorkflowStep[]
+  approvals       Approval[]
+
+  @@index([applicationId])
+  @@index([threadId])
+  @@index([state])
+  @@index([idempotencyKey])
+}
+
+// ============================================================================
+// Workflow Steps
+// ============================================================================
+
+model WorkflowStep {
+  id            String   @id @default(uuid())
+  workflowRunId String
+  stepName      String   // e.g., "classify", "extract", "draft", "send"
+  stepOrder     Int
+  inputPayload  Json     @default("{}")
+  outputPayload Json     @default("{}")
+  errorMessage  String?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime @default(now())
+
+  // Relations
+  workflowRun   WorkflowRun @relation(fields: [workflowRunId], references: [id], onDelete: Cascade)
+
+  @@index([workflowRunId])
+  @@index([stepName])
+}
+
+// ============================================================================
+// Approvals
+// ============================================================================
+
+model Approval {
+  id               String          @id @default(uuid())
+  applicationId    String?
+  workflowRunId    String?
+  type             String          // e.g., "send_draft", "reschedule", "escalate"
+  status           ApprovalStatus  @default(PENDING)
+  requestSummary   String          // What action is being requested
+  requestDetails   Json            @default("{}") // Full context for the approver
+  draftReplyId     String?
+  proposedTimes    Json?           // Array of proposed interview times
+  decision         String?         // User's decision note
+  decidedBy        String?         // User ID or email
+  decidedAt        DateTime?
+  expiresAt        DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  // Relations
+  application      Application?  @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  workflowRun       WorkflowRun?  @relation(fields: [workflowRunId], references: [id], onDelete: SetNull)
+  draftReply        DraftReply?   @relation(fields: [draftReplyId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([expiresAt])
+  @@index([applicationId])
+}
+
+// ============================================================================
+// Draft Replies
+// ============================================================================
+
+model DraftReply {
+  id              String   @id @default(uuid())
+  applicationId   String?
+  messageId       String?  // Original message this draft replies to
+  threadId        String?
+  accountId       String
+  toEmail         String[]
+  ccEmails        String[]
+  subject         String
+  bodyHtml        String?
+  bodyText        String?
+  policyTier      Int      // 1 = safe auto-send, 2 = approval required, 3 = never auto-send
+  isApproved      Boolean  @default(false)
+  isSent          Boolean  @default(false)
+  sentAt          DateTime?
+  idempotencyKey  String   @unique
+  providerSentId  String?  // Provider's sent message ID
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  application     Application?  @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  message         EmailMessage? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  approvals       Approval[]
+
+  @@index([applicationId])
+  @@index([isSent])
+  @@index([accountId])
+}
+
+// ============================================================================
+// Calendar Events
+// ============================================================================
+
+model CalendarEvent {
+  id                    String           @id @default(uuid())
+  applicationId         String?
+  accountId             String
+  providerEventId       String           // Google event ID or Outlook event ID
+  providerCalendarId    String?          // For Outlook - calendar ID
+  title                 String
+  description           String?
+  location              String?
+  startTime             DateTime
+  endTime               DateTime
+  timezone              String
+  attendees             Json             @default("[]") // Array of {email, name, responseStatus}
+  meetingLink           String?
+  interviewRound        Int?
+  interviewType         String?          // phone, video, onsite, technical
+  status                String           @default("confirmed") // confirmed, cancelled, tentative
+  provider              EmailProvider
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  // Relations
+  application   Application?  @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  account       EmailAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, providerEventId])
+  @@index([applicationId])
+  @@index([startTime])
+}
+
+// ============================================================================
+// Extractions
+// ============================================================================
+
+model Extraction {
+  id                  String   @id @default(uuid())
+  messageId           String   @unique
+  emailType           EmailClassification
+  confidence          Float
+  rationale           String?
+  candidateName       String?
+  companyName         String?
+  roleTitle           String?
+  recruiterName       String?
+  recruiterEmail      String?
+  threadId            String?
+  accountId           String?
+  interviewRound      Int?
+  interviewType       String?
+  proposedTimes       Json     @default("[]") // Array of {rawText, normalizedStart, timezone}
+  timezone            String?
+  location            String?
+  meetingLink         String?
+  deadline            DateTime?
+  requestedDocuments  String[]
+  responseUrgency     String?
+  sentiment           String?
+  actionRequired      Boolean  @default(false)
+  flags               Json     @default("{}") // e.g., {signalsRejection: false, signalsAssessment: true}
+  rawStructuredOutput Json     @default("{}") // Full structured output from LLM
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  // Relations
+  message   EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([emailType])
+  @@index([confidence])
+  @@index([actionRequired])
+}
+
+// ============================================================================
+// Notifications
+// ============================================================================
+
+model Notification {
+  id          String             @id @default(uuid())
+  channel     NotificationChannel
+  recipient   String             // Email address, Slack user ID, Telegram chat ID
+  subject     String?
+  body        String
+  payload     Json               @default("{}") // Additional metadata
+  status      NotificationStatus @default(PENDING)
+  sentAt      DateTime?
+  errorMessage String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([status])
+  @@index([recipient])
+}
+
+// ============================================================================
+// User Preferences
+// ============================================================================
+
+model UserPreference {
+  id                    String   @id @default(uuid())
+  key                   String   @unique
+  value                 Json
+  description           String?
+  updatedAt             DateTime @updatedAt
+
+  @@index([key])
+}
+
+// ============================================================================
+// Audit Logs
+// ============================================================================
+
+model AuditLog {
+  id              String   @id @default(uuid())
+  traceId         String?  // Correlation ID for a request chain
+  eventType       String   // e.g., "classification", "draft_created", "email_sent"
+  actor           String?  // "agent", "user", "system"
+  actorId         String?  // User ID or email if applicable
+  targetType      String?  // "message", "application", "draft", etc.
+  targetId        String?  // ID of the affected entity
+  payload         Json     @default("{}") // Event details
+  promptVersion   String?  // Which prompt version was used
+  modelUsed       String?  // Which LLM model was used
+  modelOutputHash String?  // Hash of model output for audit
+  ipAddress       String?
+  userAgent       String?
+  createdAt       DateTime @default(now())
+
+  @@index([traceId])
+  @@index([eventType])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@index([actorId])
+}

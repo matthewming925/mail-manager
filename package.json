@@ -1,0 +1,29 @@
+{
+  "name": "mail-manager",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.0.0",
+  "scripts": {
+    "dev": "pnpm -r run dev",
+    "build": "pnpm -r run build",
+    "lint": "pnpm -r run lint",
+    "test": "pnpm -r run test",
+    "db:migrate": "pnpm --filter @mail-manager/db run migrate",
+    "db:generate": "pnpm --filter @mail-manager/db run generate",
+    "db:studio": "pnpm --filter @mail-manager/db run studio",
+    "worker": "pnpm --filter @mail-manager/worker run dev",
+    "api": "pnpm --filter @mail-manager/api run dev",
+    "web": "pnpm --filter @mail-manager/web run dev"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^7.0.0",
+    "@typescript-eslint/parser": "^7.0.0",
+    "eslint": "^8.57.0",
+    "eslint-config-prettier": "^9.1.0",
+    "prettier": "^3.2.0",
+    "typescript": "^5.4.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
